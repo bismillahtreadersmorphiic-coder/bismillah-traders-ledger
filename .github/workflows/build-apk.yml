@@ -32,6 +32,9 @@ jobs:
       - name: Install Capacitor Android & Sync
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          if [ -f "capacitor.config.ts" ]; then
+            mv capacitor.config.ts capacitor.config.ts.bak
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi
