@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -48,9 +48,9 @@ jobs:
       - name: Setup Android platform if missing
         run: |
           if [ ! -d "android" ]; then
-            npx --yes @capacitor/cli@latest cap add android
+            npx --yes @capacitor/cli@6 cap add android
           fi
-          npx --yes @capacitor/cli@latest cap sync android
+          npx --yes @capacitor/cli@6 cap sync android
 
       - name: Build debug APK
         run: |
