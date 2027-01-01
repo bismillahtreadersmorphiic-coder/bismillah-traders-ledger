@@ -1,66 +1,42 @@
 name: Build Android APK
-
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: 22
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 17
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+        run: |
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: Build web app
-        env:
-          VITE_DISABLE_GOOGLE_AUTH: "true"
-        run: npm run build
-
-      - name: Prepare Capacitor config
-        run: |
-          rm -f capacitor.config.ts
-          cat <<'EOF' > capacitor.config.json
-          {
-            "appId": "com.bismillahtraders.ledger",
-            "appName": "Bismillah Traders",
-            "webDir": "dist"
-          }
-          EOF
+        run: npm run build -- --base=./
 
       - name: Sync Android platform
         run: |
-          if [ ! -x "./node_modules/.bin/cap" ]; then
-            npm install -D @capacitor/cli --no-save --legacy-peer-deps
-          fi
-          if [ ! -d "android" ]; then
-            ./node_modules/.bin/cap add android
-          fi
-          ./node_modules/.bin/cap sync android
+          [ -d android ] || npx cap add android
+          npx cap sync android
 
-      - name: Build debug APK
+      - name: Build APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: Bismillah-Traders-Customer-App
+          name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
