@@ -1,0 +1,6 @@
+{
+  "name": "Bismillah Ledger",
+  "description": "Royal Business Udhaar Ledger, .img Photo-Billing, Admin Control Panel & Customer Portal",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
