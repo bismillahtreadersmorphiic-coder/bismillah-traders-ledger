@@ -23,7 +23,7 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: Build web app
-        run: npm run build -- --base=./
+        run: npx vite build --base=./
 
       - name: Sync Android platform
         run: |
