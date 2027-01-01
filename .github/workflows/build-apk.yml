@@ -46,9 +46,9 @@ jobs:
       - name: Setup Android platform if missing
         run: |
           if [ ! -d "android" ]; then
-            npx --yes @capacitor/cli@6 cap add android
+            npx --yes @capacitor/cli@8 cap add android
           fi
-          npx --yes @capacitor/cli@6 cap sync android
+          npx --yes @capacitor/cli@8 cap sync android
 
       - name: Build debug APK
         run: |
@@ -61,3 +61,4 @@ jobs:
         with:
           name: Bismillah-Traders-Customer-App
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          
