@@ -45,10 +45,13 @@ jobs:
 
       - name: Sync Android platform
         run: |
-          if [ ! -d "android" ]; then
-            npx --yes @capacitor/cli@8 cap add android
+          if [ ! -x "./node_modules/.bin/cap" ]; then
+            npm install -D @capacitor/cli --no-save --legacy-peer-deps
           fi
-          npx --yes @capacitor/cli@8 cap sync android
+          if [ ! -d "android" ]; then
+            ./node_modules/.bin/cap add android
+          fi
+          ./node_modules/.bin/cap sync android
 
       - name: Build debug APK
         run: |
