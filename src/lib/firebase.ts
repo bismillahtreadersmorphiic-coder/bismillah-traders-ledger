@@ -26,7 +26,7 @@ export async function adminLoginApi(id: string, password: string, _surface: 'web
   return { token: await user.getIdToken() };
 }
 
-const NAMES = ['customers', 'yearlyCustomers', 'bills', 'payments', 'incomingGoods', 'sundayReviews', 'complaints'] as const;
+const NAMES = ['customers', 'yearlyCustomers', 'bills', 'payments', 'paymentProofs', 'incomingGoods', 'sundayReviews', 'complaints'] as const;
 
 // Last data known to be online: path -> JSON
 const known = new Map<string, string>();
