@@ -30,6 +30,12 @@ jobs:
           [ -d android ] || npx cap add android
           npx cap sync android
 
+      - name: App logo
+        run: |
+          mkdir -p assets
+          convert icon.png -resize 820x820 -background '#0A1F44' -gravity center -extent 1024x1024 assets/logo.png
+          npx --yes @capacitor/assets@3 generate --android --iconBackgroundColor '#0A1F44' --splashBackgroundColor '#0A1F44'
+
       - name: Build APK
         run: |
           cd android
