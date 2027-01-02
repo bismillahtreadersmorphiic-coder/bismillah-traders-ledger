@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ComplaintSlip, Customer, Language, LedgerStore, PaymentProof, SundayReview } from './types';
-import { generateId, localStorageAdapter } from './lib/storage';
+import { Language, LedgerStore } from './types';
+import { localStorageAdapter } from './lib/storage';
 import { detectLowEndDevice, detectRuntimeSurface, isCustomerGatePath, parseBillDeepLink } from './lib/surface';
 import { cloudLogout, pullCloud, pushCloud } from './lib/firebase';
+import { customerAdd, emptyData, mergeSignups, CustomerSession } from './lib/customerCloud';
+import { generateId } from './lib/storage';
 import { AuthGate } from './components/AuthGate';
+import { CustomerAuth } from './components/CustomerAuth';
 import { AdminOnlyGate } from './components/AdminOnlyGate';
 import { PinLockScreen } from './components/PinLockScreen';
 import { PendingApprovalScreen } from './components/PendingApprovalScreen';
@@ -14,25 +17,18 @@ export default function App() {
   const [surface] = useState(() => detectRuntimeSurface());
   const [deepLinkBillId, setDeepLinkBillId] = useState<string | null>(() => parseBillDeepLink());
   const [language, setLanguage] = useState<Language>('en');
-
   const [store, setStore] = useState<LedgerStore>(() => {
-    const loaded = localStorageAdapter.load();
-    if (detectLowEndDevice() && !loaded.branding.lowEndFastMode) {
-      return { ...loaded, branding: { ...loaded.branding, lowEndFastMode: true } };
-    }
-    return loaded;
+    const s = localStorageAdapter.load();
+    return detectLowEndDevice() ? { ...s, branding: { ...s.branding, lowEndFastMode: true } } : s;
   });
-
   const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
-  const [showAdminOnlyGate, setShowAdminOnlyGate] = useState<boolean>(() => isCustomerGatePath());
-  const [apkPinUnlocked, setApkPinUnlocked] = useState<boolean>(false);
+  const [customerId, setCustomerId] = useState<string | null>(null);
+  const [showGate, setShowGate] = useState(() => isCustomerGatePath());
+  const [pinOk, setPinOk] = useState(false);
   const [cloud, setCloud] = useState<'loading' | 'ready' | 'error'>('loading');
   const [syncError, setSyncError] = useState(false);
 
-  useEffect(() => {
-    localStorageAdapter.save(store);
-  }, [store]);
+  useEffect(() => { localStorageAdapter.save(store); }, [store]);
 
   useEffect(() => {
     if (!adminToken) return;
@@ -40,15 +36,11 @@ export default function App() {
     pullCloud()
       .then((patch) => {
         if (cancelled) return;
-        if (patch) setStore((prev) => ({ ...prev, ...patch }));
+        if (patch) setStore((prev) => mergeSignups({ ...prev, ...patch }));
         setCloud('ready');
       })
-      .catch(() => {
-        if (!cancelled) setCloud('error');
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => !cancelled && setCloud('error'));
+    return () => { cancelled = true; };
   }, [adminToken]);
 
   useEffect(() => {
@@ -58,181 +50,87 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('low-end-mode', store.branding.lowEndFastMode);
     document.documentElement.dir = language === 'ur' ? 'rtl' : 'ltr';
-    document.documentElement.lang = language === 'ur' ? 'ur' : 'en';
+    document.documentElement.lang = language;
   }, [store.branding.lowEndFastMode, language]);
 
-  const handleUpdateStore = (updater: (prev: LedgerStore) => LedgerStore) => {
-    setStore((prev) => updater(prev));
-  };
+  const update = (fn: (prev: LedgerStore) => LedgerStore) => setStore((prev) => mergeSignups(fn(prev)));
+  const toggleLanguage = () => setLanguage((l) => (l === 'en' ? 'ur' : 'en'));
 
-  const handleLogAudit = (
-    action: string,
-    entityId: string,
-    reason?: string,
-    beforeSummary?: string,
-    afterSummary?: string
-  ) => {
-    handleUpdateStore((prev) => ({
+  const logAudit = (action: string, entityId: string, reason?: string, beforeSummary?: string, afterSummary?: string) =>
+    update((prev) => ({
       ...prev,
       auditLogs: [
-        {
-          id: generateId('aud'),
-          actorRole: (adminToken ? 'admin' : 'customer') as 'admin' | 'customer',
-          action,
-          entityId,
-          reason,
-          beforeSummary,
-          afterSummary,
-          timestamp: new Date().toISOString(),
-        },
+        { id: generateId('aud'), actorRole: 'admin' as const, action, entityId, reason, beforeSummary, afterSummary, timestamp: new Date().toISOString() },
         ...prev.auditLogs,
       ].slice(0, 200),
     }));
-  };
 
-  const handleToggleLanguage = () => setLanguage((l) => (l === 'en' ? 'ur' : 'en'));
-
-  const handleAdminLogout = () => {
+  const adminLogout = () => {
     setCloud('loading');
     setSyncError(false);
     setAdminToken(null);
     cloudLogout();
   };
 
-  const handleCustomerRegistered = (newCustomer: Customer) => {
-    handleUpdateStore((prev) => ({ ...prev, customers: [newCustomer, ...prev.customers] }));
-    handleLogAudit(`New customer registration: ${newCustomer.name}`, newCustomer.id);
-    setActiveCustomerId(newCustomer.id);
+  const customerLogout = () => {
+    setCustomerId(null);
+    setStore((prev) => ({ ...prev, ...emptyData }));
+    cloudLogout();
   };
 
-  const handleAddProof = (proof: PaymentProof) => {
-    handleUpdateStore((prev) => ({ ...prev, paymentProofs: [proof, ...prev.paymentProofs] }));
-    handleLogAudit(`Customer submitted payment screenshot (${proof.id})`, proof.id);
+  const openCustomer = ({ me, data }: CustomerSession) => {
+    setStore((prev) => ({ ...prev, ...data }));
+    setCustomerId(me.id);
   };
 
-  const handleAddReview = (review: SundayReview) => {
-    handleUpdateStore((prev) => ({ ...prev, sundayReviews: [review, ...prev.sundayReviews] }));
-    handleLogAudit(`Customer submitted ${review.stars}-star Sunday review`, review.id);
-  };
-
-  const handleAddComplaint = (slip: ComplaintSlip) => {
-    handleUpdateStore((prev) => ({ ...prev, complaints: [slip, ...prev.complaints] }));
-    handleLogAudit(`AI Complaint Bot created slip: ${slip.summary}`, slip.id);
+  const add = (key: 'paymentProofs' | 'sundayReviews' | 'complaints') => (item: any) => {
+    setStore((prev) => ({ ...prev, [key]: [item, ...prev[key]] }));
+    customerAdd(key, item).catch(() => alert('Not sent. Please call the shop. / نہیں بھیجا گیا'));
   };
 
   if (adminToken) {
     if (cloud !== 'ready') {
       return (
         <div className="min-h-screen bg-[#0A1F44] text-white flex flex-col items-center justify-center gap-4">
-          <p>{cloud === 'loading' ? 'Loading online data...' : 'Could not load online data. Check internet and rules.'}</p>
-          <button onClick={handleAdminLogout} className="underline">Sign Out</button>
+          <p>{cloud === 'loading' ? 'Loading online data...' : 'Could not load online data.'}</p>
+          <button onClick={adminLogout} className="underline">Sign Out</button>
         </div>
       );
     }
     return (
       <>
-        {syncError && (
-          <div className="bg-red-700 text-white text-center text-sm p-2">
-            Some data was NOT saved online. Check internet, then sign out and sign in.
-          </div>
-        )}
-        <AdminDashboard
-          store={store}
-          adminToken={adminToken}
-          language={language}
-          onToggleLanguage={handleToggleLanguage}
-          onUpdateStore={handleUpdateStore}
-          onLogAudit={handleLogAudit}
-          onLogout={handleAdminLogout}
-        />
+        {syncError && <div className="bg-red-700 text-white text-center text-sm p-2">Some data was NOT saved online.</div>}
+        <AdminDashboard store={store} adminToken={adminToken} language={language} onToggleLanguage={toggleLanguage}
+          onUpdateStore={update} onLogAudit={logAudit} onLogout={adminLogout} />
       </>
     );
   }
 
   if (surface === 'apk') {
-    if (!apkPinUnlocked) {
-      return (
-        <PinLockScreen
-          branding={store.branding}
-          language={language}
-          onUnlock={() => setApkPinUnlocked(true)}
-          onToggleLanguage={handleToggleLanguage}
-        />
-      );
+    if (!pinOk) {
+      return <PinLockScreen branding={store.branding} language={language} onUnlock={() => setPinOk(true)} onToggleLanguage={toggleLanguage} />;
     }
-
-    const activeCustomer = activeCustomerId
-      ? store.customers.find((c) => c.id === activeCustomerId) || null
-      : null;
-
-    if (activeCustomer) {
-      if (activeCustomer.status !== 'APPROVED') {
-        return (
-          <PendingApprovalScreen
-            branding={store.branding}
-            customer={activeCustomer}
-            language={language}
-            onToggleLanguage={handleToggleLanguage}
-            onLogout={() => setActiveCustomerId(null)}
-          />
-        );
-      }
-      return (
-        <CustomerPortal
-          store={store}
-          customer={activeCustomer}
-          language={language}
-          deepLinkBillId={deepLinkBillId}
-          onClearDeepLink={() => setDeepLinkBillId(null)}
-          onToggleLanguage={handleToggleLanguage}
-          onAddProof={handleAddProof}
-          onAddReview={handleAddReview}
-          onAddComplaint={handleAddComplaint}
-          onLogout={() => setActiveCustomerId(null)}
-        />
-      );
+    const me = store.customers.find((c) => c.id === customerId);
+    if (!me) return <CustomerAuth onAdmin={setAdminToken} onCustomer={openCustomer} />;
+    if (me.status !== 'APPROVED') {
+      return <PendingApprovalScreen branding={store.branding} customer={me} language={language} onToggleLanguage={toggleLanguage} onLogout={customerLogout} />;
     }
-
     return (
-      <AuthGate
-        surface="apk"
-        branding={store.branding}
-        language={language}
-        customers={store.customers}
-        onToggleLanguage={handleToggleLanguage}
-        onAdminAuthenticated={(token) => setAdminToken(token)}
-        onCustomerAuthenticated={(cust) => setActiveCustomerId(cust.id)}
-        onCustomerRegistered={handleCustomerRegistered}
-        onNonAdminWebAttempt={() => undefined}
-      />
+      <CustomerPortal store={store} customer={me} language={language} deepLinkBillId={deepLinkBillId}
+        onClearDeepLink={() => setDeepLinkBillId(null)} onToggleLanguage={toggleLanguage}
+        onAddProof={add('paymentProofs')} onAddReview={add('sundayReviews')} onAddComplaint={add('complaints')}
+        onLogout={customerLogout} />
     );
   }
 
-  if (showAdminOnlyGate) {
-    return (
-      <AdminOnlyGate
-        branding={store.branding}
-        language={language}
-        onToggleLanguage={handleToggleLanguage}
-        onBackToLogin={() => setShowAdminOnlyGate(false)}
-      />
-    );
+  if (showGate) {
+    return <AdminOnlyGate branding={store.branding} language={language} onToggleLanguage={toggleLanguage} onBackToLogin={() => setShowGate(false)} />;
   }
 
   return (
-    <AuthGate
-      surface="web"
-      branding={store.branding}
-      language={language}
-      customers={store.customers}
-      onToggleLanguage={handleToggleLanguage}
-      onAdminAuthenticated={(token) => {
-        setShowAdminOnlyGate(false);
-        setAdminToken(token);
-      }}
-      onCustomerAuthenticated={() => setShowAdminOnlyGate(true)}
-      onCustomerRegistered={() => setShowAdminOnlyGate(true)}
-      onNonAdminWebAttempt={() => setShowAdminOnlyGate(true)}
-    />
+    <AuthGate surface="web" branding={store.branding} language={language} customers={store.customers}
+      onToggleLanguage={toggleLanguage} onAdminAuthenticated={setAdminToken}
+      onCustomerAuthenticated={() => setShowGate(true)} onCustomerRegistered={() => setShowGate(true)}
+      onNonAdminWebAttempt={() => setShowGate(true)} />
   );
 }
