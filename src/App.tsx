@@ -1,13 +1,8 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import { useEffect, useState } from 'react';
 import { ComplaintSlip, Customer, Language, LedgerStore, PaymentProof, SundayReview } from './types';
 import { generateId, localStorageAdapter } from './lib/storage';
 import { detectLowEndDevice, detectRuntimeSurface, isCustomerGatePath, parseBillDeepLink } from './lib/surface';
-import { adminLogoutApi } from './lib/aiClient';
+import { cloudLogout, pullCloud, pushCloud } from './lib/firebase';
 import { AuthGate } from './components/AuthGate';
 import { AdminOnlyGate } from './components/AdminOnlyGate';
 import { PinLockScreen } from './components/PinLockScreen';
@@ -28,18 +23,38 @@ export default function App() {
     return loaded;
   });
 
-  // Strict fresh-session policy: auth tokens live ONLY in React memory (never persisted auto-login)
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [activeCustomerId, setActiveCustomerId] = useState<string | null>(null);
   const [showAdminOnlyGate, setShowAdminOnlyGate] = useState<boolean>(() => isCustomerGatePath());
   const [apkPinUnlocked, setApkPinUnlocked] = useState<boolean>(false);
+  const [cloud, setCloud] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [syncError, setSyncError] = useState(false);
 
-  // Persist ledger data changes cleanly to localStorage adapter (offline cache synced)
   useEffect(() => {
     localStorageAdapter.save(store);
   }, [store]);
 
-  // Sync Low-End Fast Mode CSS class & document direction/lang
+  useEffect(() => {
+    if (!adminToken) return;
+    let cancelled = false;
+    pullCloud()
+      .then((patch) => {
+        if (cancelled) return;
+        if (patch) setStore((prev) => ({ ...prev, ...patch }));
+        setCloud('ready');
+      })
+      .catch(() => {
+        if (!cancelled) setCloud('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [adminToken]);
+
+  useEffect(() => {
+    if (adminToken && cloud === 'ready') pushCloud(store, () => setSyncError(true));
+  }, [store, cloud, adminToken]);
+
   useEffect(() => {
     document.documentElement.classList.toggle('low-end-mode', store.branding.lowEndFastMode);
     document.documentElement.dir = language === 'ur' ? 'rtl' : 'ltr';
@@ -78,74 +93,62 @@ export default function App() {
   const handleToggleLanguage = () => setLanguage((l) => (l === 'en' ? 'ur' : 'en'));
 
   const handleAdminLogout = () => {
-    if (adminToken) {
-      adminLogoutApi(adminToken);
-    }
+    setCloud('loading');
+    setSyncError(false);
     setAdminToken(null);
+    cloudLogout();
   };
 
   const handleCustomerRegistered = (newCustomer: Customer) => {
-    handleUpdateStore((prev) => ({
-      ...prev,
-      customers: [newCustomer, ...prev.customers],
-      auditLogs: [
-        {
-          id: generateId('aud'),
-          actorRole: 'customer',
-          action: `New customer registration awaiting approval: ${newCustomer.name} (${newCustomer.phone})`,
-          entityId: newCustomer.id,
-          timestamp: new Date().toISOString(),
-        },
-        ...prev.auditLogs,
-      ],
-    }));
+    handleUpdateStore((prev) => ({ ...prev, customers: [newCustomer, ...prev.customers] }));
+    handleLogAudit(`New customer registration: ${newCustomer.name}`, newCustomer.id);
     setActiveCustomerId(newCustomer.id);
   };
 
   const handleAddProof = (proof: PaymentProof) => {
-    handleUpdateStore((prev) => ({
-      ...prev,
-      paymentProofs: [proof, ...prev.paymentProofs],
-    }));
+    handleUpdateStore((prev) => ({ ...prev, paymentProofs: [proof, ...prev.paymentProofs] }));
     handleLogAudit(`Customer submitted payment screenshot (${proof.id})`, proof.id);
   };
 
   const handleAddReview = (review: SundayReview) => {
-    handleUpdateStore((prev) => ({
-      ...prev,
-      sundayReviews: [review, ...prev.sundayReviews],
-    }));
+    handleUpdateStore((prev) => ({ ...prev, sundayReviews: [review, ...prev.sundayReviews] }));
     handleLogAudit(`Customer submitted ${review.stars}-star Sunday review`, review.id);
   };
 
   const handleAddComplaint = (slip: ComplaintSlip) => {
-    handleUpdateStore((prev) => ({
-      ...prev,
-      complaints: [slip, ...prev.complaints],
-    }));
+    handleUpdateStore((prev) => ({ ...prev, complaints: [slip, ...prev.complaints] }));
     handleLogAudit(`AI Complaint Bot created slip: ${slip.summary}`, slip.id);
   };
 
-  // ---------------------------------------------------------------------------
-  // 1. Authenticated Admin Dashboard (available on web or after explicit APK admin login)
-  // ---------------------------------------------------------------------------
   if (adminToken) {
+    if (cloud !== 'ready') {
+      return (
+        <div className="min-h-screen bg-[#0A1F44] text-white flex flex-col items-center justify-center gap-4">
+          <p>{cloud === 'loading' ? 'Loading online data...' : 'Could not load online data. Check internet and rules.'}</p>
+          <button onClick={handleAdminLogout} className="underline">Sign Out</button>
+        </div>
+      );
+    }
     return (
-      <AdminDashboard
-        store={store}
-        adminToken={adminToken}
-        language={language}
-        onToggleLanguage={handleToggleLanguage}
-        onUpdateStore={handleUpdateStore}
-        onLogAudit={handleLogAudit}
-        onLogout={handleAdminLogout}
-      />
+      <>
+        {syncError && (
+          <div className="bg-red-700 text-white text-center text-sm p-2">
+            Some data was NOT saved online. Check internet, then sign out and sign in.
+          </div>
+        )}
+        <AdminDashboard
+          store={store}
+          adminToken={adminToken}
+          language={language}
+          onToggleLanguage={handleToggleLanguage}
+          onUpdateStore={handleUpdateStore}
+          onLogAudit={handleLogAudit}
+          onLogout={handleAdminLogout}
+        />
+      </>
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // 2. CUSTOMER APK / MOBILE SURFACE (?surface=apk, /apk, or Capacitor native)
-  // ---------------------------------------------------------------------------
   if (surface === 'apk') {
     if (!apkPinUnlocked) {
       return (
@@ -174,7 +177,6 @@ export default function App() {
           />
         );
       }
-
       return (
         <CustomerPortal
           store={store}
@@ -206,9 +208,6 @@ export default function App() {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // 3. ADMIN-ONLY WEBSITE SURFACE (default desktop/mobile browser)
-  // ---------------------------------------------------------------------------
   if (showAdminOnlyGate) {
     return (
       <AdminOnlyGate
