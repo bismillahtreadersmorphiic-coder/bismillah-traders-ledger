@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { initializeAuth, inMemoryPersistence, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { getFirestore, collection, doc, getDocsFromServer, setDoc, deleteDoc } from 'firebase/firestore';
 import type { LedgerStore } from '../types';
@@ -12,6 +13,11 @@ const app = initializeApp({
   storageBucket: 'bismillahtrader.firebasestorage.app',
   messagingSenderId: '623758214878',
   appId: '1:623758214878:web:374d1234f111190557e44f',
+});
+
+initializeAppCheck(app, {
+  provider: new ReCaptchaEnterpriseProvider('6LejVFYuAAAAAGv_jJQ3jYpnNRCgBGhB2sgecYCe'),
+  isTokenAutoRefreshEnabled: true,
 });
 
 const auth = initializeAuth(app, { persistence: inMemoryPersistence });
