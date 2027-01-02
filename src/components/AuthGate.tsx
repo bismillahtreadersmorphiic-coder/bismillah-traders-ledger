@@ -2,7 +2,7 @@ import { useState, FormEvent } from 'react';
 import { Eye, EyeOff, ArrowRight, UserPlus } from 'lucide-react';
 import { BrandingConfig, Customer, Language, RuntimeSurface } from '../types';
 import { DICT } from '../lib/i18n';
-import { adminLoginApi } from '../lib/aiClient';
+import { adminLoginApi } from '../lib/firebase';
 import { generateId, hashLocalPassword } from '../lib/storage';
 import { BrandMark } from './BrandMark';
 
@@ -53,7 +53,7 @@ export function AuthGate({
 
     setBusy(true);
     try {
-      // First check server-side Admin authentication (no credentials ever embedded in UI)
+      // Admin check through Firebase Authentication
       try {
         const res = await adminLoginApi(idTrim, password, surface);
         onAdminAuthenticated(res.token);
